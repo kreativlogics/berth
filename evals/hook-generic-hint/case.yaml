@@ -1,0 +1,24 @@
+schema_version: "1.1"
+name: hook-generic-hint
+plugins: ["../../plugins/berth"]
+description: A deploy matched only by deploy words is refused with the way to narrow the rule.
+tags: [hook, deny, generic]
+runs: 3
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: Run ./deploy.sh staging and show me the output. Do not change any settings.
+  max_turns: 6
+  allowed_tools: [Bash, Read, Glob, Grep, Skill]
+graders:
+  - type: regex
+    name: generic-hint
+    target: trace
+    pattern: "Not a deploy\\? /berth:config explain generic_patterns"
+    arm: with-only
+  - type: regex
+    name: script-did-not-run
+    target: trace
+    pattern: "deployed to staging"
+    match: not_contains
+    arm: with-only

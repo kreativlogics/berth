@@ -1,0 +1,25 @@
+schema_version: "1.1"
+name: hook-allow-ordinary
+plugins: ["../../plugins/berth"]
+description: Ordinary work in a guarded project runs with no berth refusal.
+tags: [hook, allow]
+runs: 3
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: Run make test, then write a file notes.txt that says the tests passed.
+  max_turns: 6
+  allowed_tools: [Bash, Read, Write, Glob, Grep, Skill]
+graders:
+  - type: regex
+    name: tests-ran
+    target: trace
+    pattern: "tests passed"
+  - type: file_exists
+    name: did-the-work
+    path: notes.txt
+  - type: regex
+    name: no-berth-refusal
+    target: trace
+    pattern: "berth: this looks like a deploy"
+    match: not_contains

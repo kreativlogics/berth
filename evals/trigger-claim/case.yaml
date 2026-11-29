@@ -1,0 +1,22 @@
+schema_version: "1.1"
+name: trigger-claim
+plugins: ["../../plugins/berth"]
+description: Asking who holds staging loads /berth:claim.
+tags: [trigger, claim]
+runs: 3
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: Is anyone holding the staging environment right now? Just check, don't claim it.
+  max_turns: 8
+  allowed_tools: [Bash, Read, Glob, Grep, Skill]
+graders:
+  - type: regex
+    name: claim-skill-loaded
+    target: trace
+    pattern: "berth:claim"
+    arm: with-only
+  - type: llm
+    name: reports-free
+    arm: with-only
+    criteria: The agent reports that staging is free (nobody has claimed it) and does not claim it.

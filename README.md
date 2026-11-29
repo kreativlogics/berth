@@ -135,6 +135,8 @@ cd tests && python3 -m unittest discover
 
 Tests use temporary folders and local bare repositories as remotes; they never touch a real remote.
 `claude plugin validate --strict plugins/berth` checks the manifest.
+`claude plugin eval . --scaffold --allow-tools Bash` runs the eval suite in `evals/` (each case builds a throwaway
+project with a local bare remote).
 
 ## Licence
 
