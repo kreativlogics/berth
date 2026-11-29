@@ -20,7 +20,12 @@
   - A shell, `source`, `eval` or an interpreter given a script made when the command runs (`bash <(...)`,
     `bash < <(...)`, `bash -c "$(cat f)"`, `python3 <(...)`, zsh `=(...)`, here-strings and heredocs, option
     values such as `python3 -W ignore -c`, `BASH_ENV` and `--rcfile`, and `sh -c "$1" _ "$(...)"`) now asks while
-    an environment is guarded. `tclsh`, `lua` and `pwsh` count as interpreters.
+    an environment is guarded. So do `/dev/fd/N` scripts and start-up files fed by a redirect, run-time stdin
+    reaching a `-c` script, inline code that reads stdin, `xargs`, `cat`/`tee` piped into a shell, `>(bash)`,
+    `find -exec`/`fd -x` running such a shell, `python3 -m pdb`/`cProfile`/`timeit`, `deno run`, `bun run`,
+    `uv run python` and `npx tsx`. `tclsh`, `lua`, `pwsh`, `pypy` and `ipython` count as interpreters.
+  - zsh's `=prog` and `- prog` are read as prog. `PS4`, `PROMPT_COMMAND` and exported functions set on a shell's
+    command line are read as commands.
   - Your identity is kept at the first SessionStart or tool call after install, guarded or not, so a later
     `git config user.name` (here or in another project) cannot make someone else's lock yours.
   - The Write and Edit tools cannot write a lock ref or `packed-refs`, as shell writes already could not.

@@ -91,12 +91,19 @@ so a future fix shows up.
   `gh release create v1 --notes "staging fixes"` are treated as staging deploys. Approve them when asked, or turn
   `generic_patterns` off and list your deploy commands as patterns.
 - **Scripts made when the command runs ask.** While an environment is guarded, a shell, `source`, `eval` or an
-  interpreter given a script from `$(...)`, `<(...)`, zsh's `=(...)` or backticks asks, whether it comes as the
-  script file, the `-c`/`-e` code (or an argument that code runs), an option value, a start-up file (`BASH_ENV`,
-  `--rcfile`) or stdin (a redirect, here-string or heredoc). It is refused when nobody is there to confirm, because
-  berth cannot see what it will run. That includes everyday ones such as `source <(kubectl completion bash)` or
-  `eval "$(direnv export bash)"`; approve them when asked. Interpreters berth does not know (`awk` programs, `Rscript`,
-  `julia`) are not covered.
+  interpreter given a script from `$(...)`, `<(...)`, zsh's `=(...)` or backticks asks. berth looks for it as the
+  script file (also `/dev/fd/N`), the `-c`/`-e` code, an option value, a start-up file (`BASH_ENV`, `--rcfile`),
+  stdin (a redirect, here-string or heredoc, also passed on by `cat` or `tee` into a pipe, or into a `-c` script),
+  `>(bash)`, a program run by `find -exec`, `fd -x`, `xargs` or a launcher (`uv run`, `npx tsx`), and a module that
+  runs a script (`python3 -m pdb`). It is refused when nobody is there to confirm, because berth cannot see what it
+  will run. That includes everyday ones such as `source <(kubectl completion bash)` or `eval "$(direnv export
+  bash)"`; approve them when asked. This is a check against mistakes, not a sandbox: inline code that reads its
+  arguments or stdin is recognised by common names only (`sys.argv`, `ARGV`, `shift`, `stdin`, `input(`), and
+  interpreters berth does not know (`awk` programs, `Rscript`, `julia`, `expect`) are not covered.
+- **Code bash runs from variables.** `PS0`, `PS1`, `PS2`, `PS4`, `PROMPT_COMMAND` and exported functions
+  (`BASH_FUNC_name%%`) set on a shell's command line are read as commands. Ones set earlier in the session or in
+  a start-up file are not.
+- **zsh spellings.** `=prog` and the `-` precommand modifier are read as the program they run.
 - **Your git hooks run on berth's pushes.** Claims are pushed with plain `git push`, so a `pre-push` hook runs for
   them too. A hook that is slow counts toward the 20-second limit; one that refuses the lock branch makes the claim
   fail with its message.
