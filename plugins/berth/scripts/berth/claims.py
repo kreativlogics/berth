@@ -38,6 +38,11 @@ def identity(eff, project_dir, data_dir=None):
     return name, source
 
 
+def pinned(data_dir):
+    """The kept identity entry, or None when berth has not pinned one yet."""
+    return _pinned(data_dir)
+
+
 def _pinned(data_dir):
     if not data_dir:
         return None
@@ -307,9 +312,11 @@ class Service(object):
                             "expired"))
             elif state == locks.AMBIGUOUS:
                 out.append((env, False, lock.describe(self.now()), "ambiguous"))
+            elif state == locks.OTHER_STALE:
+                out.append((env, False, "%s is %s (stale; a person can take it over)" % (
+                    env, lock.describe(self.now())), "stale"))
             else:
-                stale = " (stale; a person can take it over)" if state == locks.OTHER_STALE else ""
-                out.append((env, False, "%s is %s%s" % (env, lock.describe(self.now()), stale), "held"))
+                out.append((env, False, "%s is %s" % (env, lock.describe(self.now())), "held"))
         return out
 
 

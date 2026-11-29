@@ -16,6 +16,20 @@
 - `detect` lists a Makefile once on a case-insensitive disk.
 - README first screen: what berth does, for whom, the install lines and one refusal.
 - `claude plugin eval` suite in `evals/`.
+- Closed in the QA round:
+  - A shell, `source`, `eval` or an interpreter given a script made when the command runs (`bash <(...)`,
+    `bash < <(...)`, `bash -c "$(cat f)"`, `python3 <(...)`) now asks while an environment is guarded.
+  - Your identity is kept at the first SessionStart or tool call once an environment is guarded, so a later
+    `git config user.name` cannot make someone else's lock yours.
+  - The Write and Edit tools cannot write a lock ref or `packed-refs`, as shell writes already could not.
+  - The "Not a deploy?" hint is left out when the command really runs a deploy step (inline code, a name built at
+    run time, another make). `explain generic_patterns` says what turning it off lets through.
+  - A stale or expired lock of someone else offers `takeover`; a broken lock says it must be fixed by hand.
+  - The holder and reason from a lock are shown in quotes.
+  - `status --json` outside a git repository exits 0. An unreadable data-folder file gives one line, not a
+    traceback. `doctor` counts a missing Claude Code and an empty PreToolUse list as problems. Every option has
+    help text.
+  - Messages no longer name the tool berth's parser came from.
 
 ## 0.1.0 (unreleased)
 

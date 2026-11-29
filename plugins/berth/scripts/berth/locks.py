@@ -154,7 +154,7 @@ class Lock(object):
             text = "%s exists without a valid %s (ambiguous; someone must remove it by hand)"
             return text % (self.branch, LOCK_FILE)
         now = now or utcnow()
-        parts = ["held by %s" % safe_text(self.holder, 60)]
+        parts = ["held by %s" % quoted(self.holder, 60)]
         if self.created_at:
             parts.append("since %s" % short_time(self.created_at))
         exp = self.expires_at
@@ -164,12 +164,17 @@ class Lock(object):
             parts.append("no expiry")
         reason = self.data.get("reason")
         if isinstance(reason, str) and reason:
-            parts.append("reason: %s" % safe_text(reason, 120))
+            parts.append("reason %s" % quoted(reason, 120))
         return ", ".join(parts)
 
 
 def short_time(moment):
     return moment.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def quoted(value, limit):
+    """Text someone else wrote, in double quotes (its own become single), so it never reads as berth's words."""
+    return '"%s"' % safe_text(value, limit).replace('"', "'")
 
 
 def safe_text(value, limit):

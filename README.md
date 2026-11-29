@@ -34,7 +34,8 @@ is not one.
 - **Unattended runs deny.** In `dontAsk` or `bypassPermissions` mode, anything that would ask you is refused
   instead.
 - Stdlib Python 3.9+, no dependencies, no telemetry. About 40 ms for a non-deploy tool call. A deploy check reads the
-  remote once: about 90 ms against a local remote, plus your network.
+  remote once: about 90 ms against a local remote when nobody holds the environment, about 140 ms when a lock
+  exists (one more git fetch), plus your network.
 
 ## Install
 

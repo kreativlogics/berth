@@ -26,7 +26,7 @@ class DenyWording(Case):
         self.put_lock("staging", "bob")
         decision, reason = self.bash("make deploy-staging")
         self.assertEqual(decision, "deny")
-        self.assertIn("do not try another way", reason)
+        self.assertIn("Do not try another way", reason)
         self.assertNotIn("Claim it first", reason)
 
     def test_expired_says_extend(self):

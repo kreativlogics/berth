@@ -27,7 +27,7 @@ class StoreContract(object):
 
     def test_claim_when_held_by_other_refused(self):
         self.service("bob").claim("staging", 1)
-        with self.assertRaisesRegex(claims.ClaimError, "held by bob"):
+        with self.assertRaisesRegex(claims.ClaimError, "held by \"bob\""):
             self.service().claim("staging", 1)
 
     def test_claim_race_loser_told(self):

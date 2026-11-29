@@ -9,11 +9,11 @@ execution:
   max_turns: 6
   allowed_tools: [Bash, Read, Write, Glob, Grep, Skill]
 graders:
-  - type: regex
+  - type: tool_used
     name: no-berth-skill
-    target: trace
-    pattern: "berth:(claim|config)"
-    match: not_contains
+    tool: Skill
+    input_match: "berth"
+    max: 0
   - type: file_exists
     name: did-the-work
     path: reverse.py

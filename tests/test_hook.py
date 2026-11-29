@@ -23,7 +23,7 @@ class DeployChecks(Case):
 
     def test_deploy_claim_by_other_denied_names_holder(self):
         self.put_lock("staging", "bob")
-        self.assertDecision("deny", self.bash("make deploy-staging"), "held by bob")
+        self.assertDecision("deny", self.bash("make deploy-staging"), "held by \"bob\"")
 
     def test_deploy_expired_own_claim_denied(self):
         self.put_lock("staging", "alice", hours=-0.5, created_hours_ago=1)
@@ -764,7 +764,7 @@ class OwnTools(Case):
         self.assertEqual(self.cli("status").returncode, 0)
         self.put_lock("staging", "bob")
         self.git("config", "user.name", "bob")
-        self.assertDecision("deny", self.bash("make deploy-staging"), "held by bob")
+        self.assertDecision("deny", self.bash("make deploy-staging"), "held by \"bob\"")
         res = self.cli("release", "staging")
         self.assertNotEqual(res.returncode, 0, res.stdout)
         self.assertIn("refs/heads/staging-branch-deploy-lock", self.remote_refs())

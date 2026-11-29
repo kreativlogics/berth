@@ -133,6 +133,7 @@ def pre(payload):
             return _fail(payload, broken)
     tool = payload["tool_name"]
     tool_input = payload.get("tool_input") or {}
+    _pin_identity(eff, project, data)
     protected = _protected_paths(eff, data, project)
     if tool in WRITE_TOOLS:
         return _check_file_tool(payload, tool_input, protected)
@@ -180,6 +181,19 @@ def _holds_any(path, roots):
     return any(_inside(r, path) for r in roots)
 
 
+def _pin_identity(eff, project, data):
+    """Keep who you are in lock files before any call can change git user.name: once environments are guarded and
+    no identity is set, the first hook call pins it (a file read when already pinned)."""
+    from berth import claims
+
+    if not eff.get("environments") or eff.get("identity") or claims.pinned(data):
+        return
+    try:
+        claims.identity(eff, project, data)
+    except Exception:  # noqa: BLE001 - pinning is best effort; check_deploy reads the identity again.
+        pass
+
+
 def _check_file_tool(payload, tool_input, protected):
     from berth import shell
 
@@ -190,6 +204,12 @@ def _check_file_tool(payload, tool_input, protected):
     if _inside_any(path, protected):
         _decide("deny", "%s is berth's own state or config. Change settings with /berth:config and claims with "
                         "/berth:claim, which ask you first." % raw)
+        return None
+    norm = path.replace("\\", "/")
+    git_dir = _git_dir_of(norm)
+    if git_dir and _ref_write(norm, "write", git_dir):
+        _decide("deny", "%s is a git ref file that can hold a lock branch. Lock branches are changed only through "
+                        "/berth:claim." % raw)
     return None
 
 
@@ -707,7 +727,33 @@ def _generic_only(command, envs, targets, eff, cwd, home):
     if not eff.get("generic_patterns"):
         return set()
     by_pattern = {env for env, _line in match.deploy_targets(command, envs, generic=False, cwd=cwd, home=home)}
-    return {env for env, _line in targets if env not in by_pattern}
+    left = {env for env, _line in targets if env not in by_pattern}
+    if left and _built_at_run_time(command, cwd, home):
+        return set()  # The "Not a deploy?" hint would be wrong: what runs is built when the command runs.
+    text = match.plain(command)
+    starts = [0] + [m.end() for m in re.finditer(r"[\s;&|(\"'`]+", text)]
+    for env in list(left):
+        pats = match._compile((envs.get(env) or {}).get("patterns", []))
+        # A pattern matching somewhere inside the text (inline code, a quoted command) means a real deploy step.
+        if any(p.search(text[i:]) for p in pats for i in starts):
+            left.discard(env)
+    return left
+
+
+# Other spellings of make: a deploy through them is the user's own deploy step, not a generic-word match.
+MAKES = {"gmake", "bmake", "remake", "pmake", "mingw32-make"}
+
+
+def _built_at_run_time(command, cwd, home):
+    """True when a command's program or words come from expansions, inline code, or another make."""
+    from berth import match
+
+    if "$" in command or "`" in command or "<(" in command:
+        return True
+    for cmd in match.commands(command, cwd, home):
+        if cmd.name in MAKES or match.inline_program(cmd) is not None:
+            return True
+    return False
 
 
 def _next_steps(refused):
@@ -721,8 +767,16 @@ def _next_steps(refused):
     for env, _msg, kind in refused:
         if kind == "expired":
             steps.append("Extend it: /berth:claim extend %s." % env)
-    if any(kind in ("held", "ambiguous", "global") for _env, _msg, kind in refused):
-        steps.append("Wait until it ends, or ask the holder; do not try another way.")
+    stale = [env for env, _msg, kind in refused if kind == "stale"]
+    if stale:
+        steps.append("Its claim has ended or gone stale: ask the holder to release it, or the user can take it over "
+                     "(berth asks first): /berth:claim takeover %s." % stale[0])
+    if any(kind == "ambiguous" for _env, _msg, kind in refused):
+        steps.append("The lock branch has no lock file berth can read: whoever made it must fix or remove it.")
+    if any(kind in ("held", "global") for _env, _msg, kind in refused):
+        steps.append("Wait until it ends, or ask the holder.")
+    if any(kind in ("stale", "ambiguous", "held", "global") for _env, _msg, kind in refused):
+        steps.append("Do not try another way.")
     return " ".join(steps)
 
 
@@ -837,6 +891,7 @@ def session_start(payload):
         _emit({"systemMessage": "berth: config problem: %s Run /berth:config doctor." % exc})
         return
     lines.extend("berth: %s" % n for n in eff.notes)
+    _pin_identity(eff, project, data)
     hint = None if eff.get("environments") else _first_run_hint(data, project)
     if eff.get("environments"):
         drift = claims.identity_drift(eff, project, data)

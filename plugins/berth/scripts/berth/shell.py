@@ -116,8 +116,13 @@ class _HereDoc(str):
 _PIPES = {"|", "|&"}
 _NO_PIPE = object()  # The command has no pipe into it.
 _SHELL_VALUE_OPTIONS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
-_UNKNOWN_PIPE = ("The command pipes unknown text into a shell (%s), so checkrein cannot see what it runs. Save it to "
+_UNKNOWN_PIPE = ("The command pipes unknown text into a shell (%s), so berth cannot see what it runs. Save it to "
                  "a file and review it first.")
+_RUNTIME_SCRIPT = ("The command gives %s a script made when the command runs (from $(...), <(...) or `...`), so berth "
+                   "cannot see what it runs. Save it to a file and review it first.")
+# Interpreters that run a script file or inline code; the words after these options are the program.
+_INTERPRETER = re.compile(r"^(python|perl|ruby|nodejs|node|php|bun|deno)[0-9.]*$")
+_INLINE_OPTIONS = {"-c", "-e", "-E", "-r", "--eval", "--print", "eval", "run"}
 _ENV_SPLIT_REASON = ("The command gives env a split string that cannot be read exactly (a variable, an unclosed "
                      "quote or an unknown escape), so the program it runs is not known.")
 _SUBST = "__SUBST__"
@@ -822,7 +827,7 @@ def parse(command, cwd=None, home=None, _depth=0, _result=None):
         return _result
     result = ParseResult()
     if len(command or "") > MAX_COMMAND:
-        result.flag("ask", "The command is %d KB, more than the %d KB checkrein reads, so it was not checked."
+        result.flag("ask", "The command is %d KB, more than the %d KB berth reads, so it was not checked."
                     % (len(command) // 1024, MAX_COMMAND // 1024))
         return result
     try:
@@ -904,6 +909,8 @@ def _commands(tokens, cwd, home, depth, result):
                 result.cmds.append(Cmd([":"], env, redirects, cwd, depth, stdin_text))
             continue
         name = _base(argv[0])
+        if _runtime_script(name, argv, redirects):
+            result.flag("ask", _RUNTIME_SCRIPT % name)
         if name in ("cd", "pushd") and len(argv) > 1 and not argv[1].startswith("-"):
             cwd = _expand_path(argv[1], cwd, home)
             continue
@@ -924,6 +931,46 @@ def _commands(tokens, cwd, home, depth, result):
             _parse(" ".join(argv[1:]), cwd, home, depth + 1, result)
             continue
         result.cmds.append(Cmd(argv, env, redirects, cwd, depth, stdin_text))
+
+
+def _runtime_script(name, argv, redirects):
+    """True when a shell, source, eval or an interpreter runs a script that only exists when the command runs: a
+    <(...) file, a -c string or script name holding $(...) or `...`, or stdin redirected from <(...)."""
+    interpreter = bool(_INTERPRETER.match(name))
+    if not (name in SHELLS or name in ("source", ".", "eval") or interpreter):
+        return False
+    args = argv[1:]
+    if name == "busybox" and args and args[0] in SHELLS:
+        args = args[1:]
+    from_stdin = any(op in ("<", "<>") and _SUBST in target for op, target in redirects)
+    if name == "eval":
+        return any(_SUBST in a for a in args)
+    if name in ("source", "."):
+        if not args:
+            return False
+        return _SUBST in args[0] or (args[0] in STDIN_PATHS and from_stdin)
+    if name in SHELLS:
+        script = _shell_c_arg(argv)
+        if script is not None:
+            return _SUBST in script
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if interpreter and a in _INLINE_OPTIONS:
+            return any(_SUBST in w for w in args[i + 1:i + 2])
+        if a == "--":
+            i += 1
+            break
+        if not interpreter and a in _SHELL_VALUE_OPTIONS:
+            i += 2
+            continue
+        if a.startswith(("-", "+")) and a != "-":
+            i += 1
+            continue
+        break
+    if i < len(args) and args[i] not in STDIN_PATHS and args[i] != "-":
+        return _SUBST in args[i]  # The script file.
+    return from_stdin
 
 
 def _piped_script(name, piped_text, cwd, home, depth, result):

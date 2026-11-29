@@ -5,7 +5,8 @@ approving it) deploying over someone else's work, not a security boundary agains
 
 ## Known misses
 
-Each has a test marked as an expected failure, so a future fix shows up.
+The main ones have a test marked as an expected failure (in `tests/test_hook.py` and `tests/test_qa_round1.py`),
+so a future fix shows up.
 
 - **A deploy through a script the agent writes first.** `printf 'make deploy-staging' > go.sh && bash go.sh`: the
   hook sees the command, not what the file will contain when it runs. Patterns for your own deploy scripts
@@ -18,6 +19,12 @@ Each has a test marked as an expected failure, so a future fix shows up.
   written first, or a git alias set with `git -c alias.x=...`. File name patterns are expanded against the files
   that exist when berth checks, so a file the same command creates first (`touch x && make deploy-st*`) is not
   seen; a push of a branch given as a pattern asks either way.
+- **Environment names held in a variable or loop of the same command.** `X=staging; make deploy-$X`,
+  `for env in staging; do make deploy-$env; done`, or a name read with `read` or `printf -v` is not seen: berth
+  reads words as written and does not run the shell's assignments. A pattern that matches the program alone
+  (`^make deploy-`) catches these, at the cost of matching every environment.
+- **Claude Code's PowerShell tool.** The hook checks Bash and the file tools. Where Claude Code offers a PowerShell
+  tool, its commands are not checked. Windows is not supported in 0.2.
 - **CI that deploys on an ordinary push.** If pushing to `release/staging` deploys, berth does not know that unless
   you add a pattern for the push (`^git push\b.*\brelease/staging\b`).
 - **Other machines and other tools.** A teammate without berth, a person clicking a deploy button, or a CI job only
@@ -58,7 +65,8 @@ Each has a test marked as an expected failure, so a future fix shows up.
   or a program berth does not know deleting files there, is not seen. Remotes on a server are not reachable this way.
 
 - **Identity is a name, not proof.** `created_by` is your configured identity, else the git `user.name` (or OS
-  login) berth first saw, kept in `identity.json` so a later `git config user.name` does not change it. If you
+  login) berth first saw, kept in `identity.json` so a later `git config user.name` does not change it. Once an
+  environment is guarded, the first SessionStart or tool call keeps it, before any command can rename you. If you
   change your name on purpose, set `identity`; SessionStart tells you when the two differ. Anyone with push access
   to the remote can write a lock with any name; berth only prevents the agent from doing it through berth or raw
   git. Use branch protection on `*-branch-deploy-lock` if you need more.
@@ -78,6 +86,10 @@ Each has a test marked as an expected failure, so a future fix shows up.
   `make -k deploy-staging`), so `docker build -t app:release --build-arg ENV=staging .` or
   `gh release create v1 --notes "staging fixes"` are treated as staging deploys. Approve them when asked, or turn
   `generic_patterns` off and list your deploy commands as patterns.
+- **Scripts made when the command runs ask.** While an environment is guarded, a shell, `source`, `eval` or an
+  interpreter given a script from `$(...)`, `<(...)` or backticks asks (refused when nobody is there to confirm),
+  because berth cannot see what it will run. That includes everyday ones such as `source <(kubectl completion
+  bash)` or `eval "$(direnv export bash)"`; approve them when asked.
 - **Your git hooks run on berth's pushes.** Claims are pushed with plain `git push`, so a `pre-push` hook runs for
   them too. A hook that is slow counts toward the 20-second limit; one that refuses the lock branch makes the claim
   fail with its message.

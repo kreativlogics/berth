@@ -48,7 +48,10 @@ def _service(args):
 
 
 def cmd_status(svc, args):
-    if not svc.guarded() and not args.json:
+    if not svc.guarded() and args.json:
+        print(json.dumps({"me": svc.me, "store": None, "environments": [], "global": None}, indent=2, sort_keys=True))
+        return
+    if not svc.guarded():
         if _in_git(svc.project_dir):
             print("No guarded environments here. Choose them with /berth:config init.")
         else:
@@ -113,27 +116,33 @@ def build_parser():
     p.add_argument("--project-dir", help="the project to use instead of the current folder's")
     sub = p.add_subparsers(dest="cmd", metavar="command")
     s = sub.add_parser("status", allow_abbrev=False, help="who holds each guarded environment, with lock refs")
-    s.add_argument("envs", nargs="*")
-    s.add_argument("--json", action="store_true")
+    s.add_argument("envs", nargs="*", help="only these environments (default: every guarded one)")
+    s.add_argument("--json", action="store_true", help="print JSON instead of a table")
     s = sub.add_parser("claim", allow_abbrev=False, help="claim an environment for up to max_claim_hours")
-    s.add_argument("env")
-    s.add_argument("--hours", type=float)
-    s.add_argument("--reason")
+    s.add_argument("env", help="the guarded environment to claim")
+    s.add_argument("--hours", type=float, help="how long the claim runs (default: max_claim_hours)")
+    s.add_argument("--reason", help="why, shown to others (under 200 characters)")
     s = sub.add_parser("extend", allow_abbrev=False, help="move your claim's end to N hours from now")
-    s.add_argument("env")
-    s.add_argument("--hours", type=float)
+    s.add_argument("env", help="the environment you hold")
+    s.add_argument("--hours", type=float, help="hours from now for the new end (default: max_claim_hours)")
     s = sub.add_parser("release", allow_abbrev=False, help="remove your own claim (never someone else's)")
-    s.add_argument("env")
+    s.add_argument("env", help="the environment you hold")
     s = sub.add_parser("takeover", allow_abbrev=False, help="replace a stale lock; a person confirms")
-    s.add_argument("env")
-    s.add_argument("--ref", required=True)
-    s.add_argument("--yes", action="store_true")
-    s.add_argument("--hours", type=float)
-    s.add_argument("--reason")
+    s.add_argument("env", help="the environment with a stale lock")
+    s.add_argument("--ref", required=True, help="the lock's ref as status shows it (at least 7 characters)")
+    s.add_argument("--yes", action="store_true", help="the person at the keyboard confirmed")
+    s.add_argument("--hours", type=float, help="how long your claim runs (default: max_claim_hours)")
+    s.add_argument("--reason", help="why, shown to others (under 200 characters)")
     for sp in sub.choices.values():
-        sp.add_argument("--data", default=argparse.SUPPRESS)
-        sp.add_argument("--project-dir", default=argparse.SUPPRESS)
+        sp.add_argument("--data", default=argparse.SUPPRESS, help="berth's data folder")
+        sp.add_argument("--project-dir", default=argparse.SUPPRESS, help="the project to use")
     return p
+
+
+def _os_problem(exc):
+    """One line for a file berth could not read or write (a data-folder file with the wrong owner, say)."""
+    where = exc.filename or "a file in berth's data folder"
+    return "berth: cannot use %s: %s. Run /berth:config doctor." % (where, exc.strerror or exc)
 
 
 def main(argv=None):
@@ -144,10 +153,13 @@ def main(argv=None):
         return 2
     if getattr(args, "reason", None) is not None and len(args.reason) > 200:
         sys.exit("Keep the reason under 200 characters.")
-    svc = _service(args)
     handler = globals()["cmd_" + args.cmd]
     try:
+        svc = _service(args)
         handler(svc, args)
+    except OSError as exc:
+        print(_os_problem(exc), file=sys.stderr)
+        return 3
     except claims.ClaimError as exc:
         print(str(exc), file=sys.stderr)
         return 1
