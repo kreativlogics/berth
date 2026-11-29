@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.0 (unreleased)
+
+- The deploy hook fails closed: if it cannot run (no `python3`, a crash before berth starts, a timeout), Claude Code
+  blocks the call (`onFailure: "block"`). Needs Claude Code 2.1.295 or later. `doctor` checks Python 3.9+, the
+  Claude Code version and the hooks file; the README says how to recover (`/plugin disable berth@berth`).
+- Deny messages: "nobody has claimed staging (no lock branch)" in place of "nobody holds"; a claim held by someone
+  else says to wait or ask them, never to claim it; several environments get a claim step each; an expired claim
+  says to extend it; a match made only by deploy words says so and points to `/berth:config explain
+  generic_patterns`.
+- First-run line at session start, once per project per day, when nothing is guarded and the project's files name
+  deploy environments (file reads only, no git).
+- `berth.py` and `berthcfg.py` `--help` describe each command and list the exit codes. `status` with nothing guarded
+  exits 0 with one line, also outside a git repository.
+- `detect` lists a Makefile once on a case-insensitive disk.
+- README first screen: what berth does, for whom, the install lines and one refusal.
+- `claude plugin eval` suite in `evals/`.
+
 ## 0.1.0 (unreleased)
 
 First release.

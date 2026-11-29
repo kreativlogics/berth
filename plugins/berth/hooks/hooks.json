@@ -8,7 +8,8 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.py\" pre",
-            "timeout": 60
+            "timeout": 60,
+            "onFailure": "block"
           }
         ]
       }

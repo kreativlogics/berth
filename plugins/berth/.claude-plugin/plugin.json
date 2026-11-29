@@ -1,6 +1,6 @@
 {
   "name": "berth",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Deploy claims for Claude Code: refuses a deploy to a guarded environment unless you hold its claim. Claims are github/branch-deploy lock branches on your git remote, with an end time, an extend command and a reminder before you leave. Stdlib Python, no dependencies.",
   "author": {
     "name": "KreativLogics",

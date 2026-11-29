@@ -284,28 +284,32 @@ class Service(object):
         return rows, glob_row
 
     def check_deploy(self, envs):
-        """Return [(env, ok, message)] for a deploy to these environments."""
+        """Return [(env, ok, message, kind)] for a deploy to these environments.
+
+        kind: mine, free, expired, held, ambiguous or global; the hook picks the next step from it.
+        """
         found, glob = self.read(envs)
         out = []
         for env in envs:
             if glob is not None and (glob.data is None or not glob.owned_by(self.me)):
-                out.append((env, False, "a global lock blocks every environment (%s)" % glob.describe(self.now())))
+                out.append((env, False, "a global lock blocks every environment (%s)" % glob.describe(self.now()),
+                            "global"))
                 continue
             lock = found[env]
             if lock is None:
-                out.append((env, False, "nobody holds %s" % env))
+                out.append((env, False, "nobody has claimed %s (no lock branch)" % env, "free"))
                 continue
             state = lock.state(self.me, self.stale_hours, self.now())
             if state == locks.MINE:
-                out.append((env, True, "you hold %s" % env))
+                out.append((env, True, "you hold %s" % env, "mine"))
             elif state == locks.MINE_EXPIRED:
-                out.append((env, False, "your claim on %s has expired (%s); extend it" % (env, lock.describe(
-                    self.now()))))
+                out.append((env, False, "your claim on %s has expired (%s)" % (env, lock.describe(self.now())),
+                            "expired"))
             elif state == locks.AMBIGUOUS:
-                out.append((env, False, lock.describe(self.now())))
+                out.append((env, False, lock.describe(self.now()), "ambiguous"))
             else:
                 stale = " (stale; a person can take it over)" if state == locks.OTHER_STALE else ""
-                out.append((env, False, "%s is %s%s" % (env, lock.describe(self.now()), stale)))
+                out.append((env, False, "%s is %s%s" % (env, lock.describe(self.now()), stale), "held"))
         return out
 
 

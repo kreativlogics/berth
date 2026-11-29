@@ -1,11 +1,26 @@
 # berth
 
-Deploy claims for Claude Code, enforced where the agent works.
+Claude needs your claim on staging before it can deploy there.
 
-Teams that share a staging or dev environment already lock it, in a chat channel, on a board, or with
-[github/branch-deploy](https://github.com/github/branch-deploy)'s lock branches. Those locks live at the CI layer or in
-people's heads. An agent at a terminal doesn't check them. berth does: when Claude runs a deploy command aimed at a guarded
-environment, the hook refuses it unless you hold that environment's claim.
+    > deploy this branch to staging
+    berth: this looks like a deploy to staging (`make deploy-staging`), and nobody has claimed staging
+    (no lock branch). Claim it first: /berth:claim claim staging.
+
+For teams that share a staging or dev environment and let Claude Code run deploy commands.
+Claims are github/branch-deploy lock branches on your git remote: no server, no token.
+
+    /plugin marketplace add kreativlogics/berth
+    /plugin install berth@berth
+
+Then, in a project: `/berth:config init`. Needs Claude Code 2.1.295 or later and Python 3.9 or later.
+
+## How it works
+
+Teams that share an environment already lock it, in a chat channel, on a board, or with
+[github/branch-deploy](https://github.com/github/branch-deploy)'s lock branches. An agent at a terminal doesn't check
+those locks. berth does: when Claude runs a deploy command aimed at a guarded environment, the hook refuses it unless
+you hold that environment's claim. A claim counts only as a lock branch on the remote; a word in chat or on a board
+is not one.
 
 - **Same locks as branch-deploy.** Claims are `<env>-branch-deploy-lock` branches with a `lock.json` on your git
   remote, in branch-deploy's format. A team that uses `.lock` in pull requests and berth in the terminal sees one set
@@ -19,7 +34,7 @@ environment, the hook refuses it unless you hold that environment's claim.
 - **Unattended runs deny.** In `dontAsk` or `bypassPermissions` mode, anything that would ask you is refused
   instead.
 - Stdlib Python 3.9+, no dependencies, no telemetry. About 40 ms for a non-deploy tool call. A deploy check reads the
-  remote once: about 125 ms against a local remote, plus your network.
+  remote once: about 90 ms against a local remote, plus your network.
 
 ## Install
 
@@ -41,6 +56,16 @@ and `deploy-*` scripts, shows the patterns it would guard, and writes them after
 /berth:config set environments.staging '^make (.* )?deploy-staging(\s|$)'
 ```
 
+Until something is guarded, berth tells you once a day at session start when a project has deploy targets.
+
+### If the hook cannot run
+
+berth's deploy hook fails closed: if `python3` is missing or broken, or the hook times out, Claude Code blocks the
+call instead of letting it through (`onFailure: "block"`, which needs Claude Code 2.1.295). The hook also guards
+berth's own files, so it runs on Bash and file edits, and a broken Python blocks both. To recover, fix Python, or
+turn berth off until you do: `/plugin disable berth@berth`, then `/plugin enable berth@berth`.
+`/berth:config doctor` checks Python, the Claude Code version and the hooks file.
+
 ## Use
 
 ```
@@ -56,10 +81,12 @@ commands you see it run.
 
 When Claude tries `make deploy-staging` without the claim, it gets:
 
-> berth: this looks like a deploy to staging (`make deploy-staging`), and nobody holds staging. Claim it first:
-> /berth:claim claim staging.
+> berth: this looks like a deploy to staging (`make deploy-staging`), and nobody has claimed staging (no lock
+> branch). Claim it first: /berth:claim claim staging.
 
-When someone else holds it, the message names them, their reason and when their claim ends.
+When someone else holds it, the message names them, their reason and when their claim ends, and tells Claude to wait
+or ask them. When a command matched only through deploy words (not one of your patterns), the message says so and
+points to `/berth:config explain generic_patterns`.
 
 ## What counts as a deploy
 

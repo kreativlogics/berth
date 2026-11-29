@@ -14,7 +14,7 @@ class DeployChecks(Case):
         self.guard_staging()
 
     def test_deploy_unclaimed_denied(self):
-        self.assertDecision("deny", self.bash("make deploy-staging"), "nobody holds staging")
+        self.assertDecision("deny", self.bash("make deploy-staging"), "nobody has claimed staging (no lock branch)")
 
     def test_deploy_with_own_claim_allowed(self):
         res = self.cli("claim", "staging", "--hours", "1")
@@ -72,7 +72,7 @@ class DeployChecks(Case):
         sub = os.path.join(self.project, "app")
         os.makedirs(sub)
         self.assertDecision("deny", self.bash("make deploy-staging", extra_env={"CLAUDE_PROJECT_DIR": sub}),
-                            "nobody holds staging")
+                            "nobody has claimed staging (no lock branch)")
 
     def test_generic_patterns_off_uses_config_patterns_only(self):
         self.guard_staging(generic_patterns=False)

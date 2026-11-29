@@ -85,7 +85,10 @@ Each has a test marked as an expected failure, so a future fix shows up.
   environment is guarded, goes to `fail_mode` (ask by default) rather than being checked in part.
 - **Regex patterns from a project file.** A project can add patterns. Patterns with the shapes that backtrack
   exponentially (a repeat, `?` or `|` inside a repeat) are refused, and commands are capped at 20,000 characters.
-  If a pattern still made the hook run past Claude Code's hook timeout, the tool call would go ahead unchecked:
-  a hook that times out does not decide. Keep patterns simple.
-- **Not supported in v0.1:** the GitHub deployments API as a store, a server store, claims for other people, queues,
+  If a pattern still made the hook run past its 60-second timeout, Claude Code blocks the call (`onFailure:
+  "block"`, Claude Code 2.1.295 or later; older versions let it go ahead unchecked). Keep patterns simple.
+- **A hook that cannot run.** With `onFailure: "block"`, a missing or broken `python3` blocks Bash and file edits
+  until you fix it or disable the plugin (`/plugin disable berth@berth`). Before Claude Code 2.1.295 such a hook
+  does not decide, and the call goes ahead; `/berth:config doctor` warns about an older version.
+- **Not supported in 0.2:** the GitHub deployments API as a store, a server store, claims for other people, queues,
   calendar holds, Windows.
