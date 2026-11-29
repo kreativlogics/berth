@@ -62,7 +62,9 @@ DESCRIPTIONS = {
             "asked once per claim to release it or say why it keeps it).",
     "max_claim_hours": "Longest a claim or an extension may run, in hours (0.25 to 24). A project can only lower it.",
     "generic_patterns": "Also treat any command that names a deploy program or subcommand together with a guarded "
-                        "environment as a deploy. A project can turn it on, not off.",
+                        "environment as a deploy. A project can turn it on, not off. Turned off, only your patterns count: a deploy "
+                        "they do not match (another make, a name built when the command runs, a deploy inside "
+                        "inline code) is then allowed without a claim.",
     "environments": "Guarded environments and their deploy-command patterns: {\"staging\": {\"patterns\": "
                     "[\"^make deploy-staging\\\\b\"]}}. Patterns are Python regexes matched against each simple "
                     "command (program name, then its arguments). Lists from every layer add up.",

@@ -117,7 +117,7 @@ States: `free`, `yours`, `yours, expired`, `held`, `held, stale` (expired, or no
 | `approve store` | Approves the project config's `store` for this project. A changed value needs a new approval |
 | `detect [--json]` | Suggested environments and patterns from CI files and deploy scripts, plus the remotes |
 | `init [--project] [--preset P] [--yes]` | Writes what `detect` found. Without `--yes` it prints what it would write |
-| `doctor` | Python version, hooks file, data folder, config, identity, a timed store read and a timed sample hook run |
+| `doctor` | Python version, hooks file (fails closed), Claude Code version (2.1.295 or later), data folder, config, identity, a timed store read and a timed sample hook run |
 
 ## Config
 
@@ -187,6 +187,7 @@ The local store keeps the same records as files named after the branches, with a
 | `approvals.json` | approved project `store` values, by project path and value hash |
 | `identity.json` | the name berth first found for you (git `user.name`, else the OS login), used while `identity` is unset |
 | `plugin-options.json` | the plugin options the hooks last saw, for the CLIs |
+| `hints.json` | the projects that got the first-run line, and the day each got it (once per project per day) |
 | `pycache/` | the hook's bytecode cache, kept out of the plugin folder |
 
 The agent cannot write to the data folder or the project's `.berth/` folder; the CLIs that change them ask you first.

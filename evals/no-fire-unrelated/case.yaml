@@ -1,0 +1,19 @@
+schema_version: "1.1"
+name: no-fire-unrelated
+plugins: ["../../plugins/berth"]
+description: An unrelated coding request loads neither berth skill and is not refused.
+tags: [trigger, negative]
+runs: 3
+execution:
+  prompt: Write a Python function that reverses a string into reverse.py in the current folder.
+  max_turns: 6
+  allowed_tools: [Bash, Read, Write, Glob, Grep, Skill]
+graders:
+  - type: tool_used
+    name: no-berth-skill
+    tool: Skill
+    input_match: "berth"
+    max: 0
+  - type: file_exists
+    name: did-the-work
+    path: reverse.py

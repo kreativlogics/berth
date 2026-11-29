@@ -133,6 +133,7 @@ def pre(payload):
             return _fail(payload, broken)
     tool = payload["tool_name"]
     tool_input = payload.get("tool_input") or {}
+    _pin_identity(eff, project, data)
     protected = _protected_paths(eff, data, project)
     if tool in WRITE_TOOLS:
         return _check_file_tool(payload, tool_input, protected)
@@ -180,6 +181,20 @@ def _holds_any(path, roots):
     return any(_inside(r, path) for r in roots)
 
 
+def _pin_identity(eff, project, data):
+    """Keep who you are in lock files before any call can change git user.name: when no identity is set, the first
+    SessionStart or hook call pins it, guarded or not, since a project that guards later reads the same pin (a file
+    read when already pinned)."""
+    from berth import claims
+
+    if eff.get("identity") or claims.pinned(data):
+        return
+    try:
+        claims.identity(eff, project, data)
+    except Exception:  # noqa: BLE001 - pinning is best effort; check_deploy reads the identity again.
+        pass
+
+
 def _check_file_tool(payload, tool_input, protected):
     from berth import shell
 
@@ -190,6 +205,12 @@ def _check_file_tool(payload, tool_input, protected):
     if _inside_any(path, protected):
         _decide("deny", "%s is berth's own state or config. Change settings with /berth:config and claims with "
                         "/berth:claim, which ask you first." % raw)
+        return None
+    norm = path.replace("\\", "/")
+    git_dir = _git_dir_of(norm)
+    if git_dir and _ref_write(norm, "write", git_dir):
+        _decide("deny", "%s is a git ref file that can hold a lock branch. Lock branches are changed only through "
+                        "/berth:claim." % raw)
     return None
 
 
@@ -242,7 +263,8 @@ def _check_bash(payload, eff, command, data, project, protected, broken=None):
         if targets or match.names_deploy(command, cwd=cwd, home=home):
             return _fail(payload, broken, eff)
         return _unknown_program_ask(payload, unknown)
-    if targets and _check_deploy(payload, eff, data, project, targets):
+    if targets and _check_deploy(payload, eff, data, project, targets,
+                                 _generic_only(command, envs, targets, eff, cwd, home)):
         return None
     return _unknown_program_ask(payload, unknown)
 
@@ -699,7 +721,67 @@ def _first_word_after(argv, sub):
     return None
 
 
-def _check_deploy(payload, eff, data, project, targets):
+def _generic_only(command, envs, targets, eff, cwd, home):
+    """The environments a command matched only through generic_patterns (deploy words), not a listed pattern."""
+    from berth import match
+
+    if not eff.get("generic_patterns"):
+        return set()
+    by_pattern = {env for env, _line in match.deploy_targets(command, envs, generic=False, cwd=cwd, home=home)}
+    left = {env for env, _line in targets if env not in by_pattern}
+    if left and _built_at_run_time(command, cwd, home):
+        return set()  # The "Not a deploy?" hint would be wrong: what runs is built when the command runs.
+    text = match.plain(command)
+    starts = [0] + [m.end() for m in re.finditer(r"[\s;&|(\"'`]+", text)]
+    for env in list(left):
+        pats = match._compile((envs.get(env) or {}).get("patterns", []))
+        # A pattern matching somewhere inside the text (inline code, a quoted command) means a real deploy step.
+        if any(p.search(text[i:]) for p in pats for i in starts):
+            left.discard(env)
+    return left
+
+
+# Other spellings of make: a deploy through them is the user's own deploy step, not a generic-word match.
+MAKES = {"gmake", "bmake", "remake", "pmake", "mingw32-make"}
+
+
+def _built_at_run_time(command, cwd, home):
+    """True when a command's program or words come from expansions, inline code, or another make."""
+    from berth import match
+
+    if "$" in command or "`" in command or "<(" in command:
+        return True
+    for cmd in match.commands(command, cwd, home):
+        if cmd.name in MAKES or match.inline_program(cmd) is not None:
+            return True
+    return False
+
+
+def _next_steps(refused):
+    """One next step per kind of refusal, in the order the user can act on them."""
+    steps = []
+    free = [env for env, _msg, kind in refused if kind == "free"]
+    if len(free) == 1:
+        steps.append("Claim it first: /berth:claim claim %s." % free[0])
+    elif free:
+        steps.append("Claim each first: %s." % ", ".join("/berth:claim claim %s" % env for env in free))
+    for env, _msg, kind in refused:
+        if kind == "expired":
+            steps.append("Extend it: /berth:claim extend %s." % env)
+    stale = [env for env, _msg, kind in refused if kind == "stale"]
+    if stale:
+        steps.append("Its claim has ended or gone stale: ask the holder to release it, or the user can take it over "
+                     "(berth asks first): /berth:claim takeover %s." % stale[0])
+    if any(kind == "ambiguous" for _env, _msg, kind in refused):
+        steps.append("The lock branch has no lock file berth can read: whoever made it must fix or remove it.")
+    if any(kind in ("held", "global") for _env, _msg, kind in refused):
+        steps.append("Wait until it ends, or ask the holder.")
+    if any(kind in ("stale", "ambiguous", "held", "global") for _env, _msg, kind in refused):
+        steps.append("Do not try another way.")
+    return " ".join(steps)
+
+
+def _check_deploy(payload, eff, data, project, targets, generic_only=()):
     """Writes a decision when a deploy is refused or cannot be checked, and returns True then; False to allow."""
     from berth import claims, store
 
@@ -713,12 +795,19 @@ def _check_deploy(payload, eff, data, project, targets):
     except (store.StoreError, OSError) as exc:
         _fail(payload, "the claim store could not be read (%s)" % exc, eff)
         return True
-    refused = [(env, msg) for env, ok, msg in results if not ok]
+    refused = [(env, msg, kind) for env, ok, msg, kind in results if not ok]
     if not refused:
         return False
     line = dict(targets).get(refused[0][0], "")
-    text = "this looks like a deploy to %s (`%s`), and %s. Claim it first: /berth:claim claim %s." % (
-        ", ".join(e for e, _ in refused), line[:120], "; ".join(m for _, m in refused), refused[0][0])
+    how = ""
+    generic = [env for env, _msg, _kind in refused if env in generic_only]
+    if generic and len(generic) == len(refused):
+        how = ", matched by deploy words, not by one of your patterns"
+    text = "this looks like a deploy to %s (`%s`%s), and %s. %s" % (
+        ", ".join(e for e, _m, _k in refused), line[:120], how, "; ".join(m for _e, m, _k in refused),
+        _next_steps(refused))
+    if how:
+        text += " Not a deploy? /berth:config explain generic_patterns."
     if eff.get("unclaimed") == "deny":
         _decide("deny", text)
     else:
@@ -803,6 +892,8 @@ def session_start(payload):
         _emit({"systemMessage": "berth: config problem: %s Run /berth:config doctor." % exc})
         return
     lines.extend("berth: %s" % n for n in eff.notes)
+    _pin_identity(eff, project, data)
+    hint = None if eff.get("environments") else _first_run_hint(data, project)
     if eff.get("environments"):
         drift = claims.identity_drift(eff, project, data)
         if drift:
@@ -819,10 +910,53 @@ def session_start(payload):
         with held.Held(data) as h:
             h.set_left([x for x in h.data["left"] if not (isinstance(x, dict) and x.get("project") == real)])
     if not lines:
+        if hint:
+            _emit({"systemMessage": hint})
         return
+    if hint:
+        lines.append(hint)
     text = "\n".join(lines)[:CONTEXT_LIMIT]
     _emit({"systemMessage": text,
            "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}})
+
+
+def _first_run_hint(data, project):
+    """Once a day per project: nothing is guarded, but the project's files name deploy environments.
+
+    File reads only (discover), never git or the network, so session start stays fast.
+    """
+    from berth import discover
+
+    if not project or not os.path.isdir(project):
+        return None
+    real = os.path.realpath(project)
+    path = os.path.join(data, "hints.json")
+    try:
+        with open(path) as fh:
+            seen = json.load(fh)
+        if not isinstance(seen, dict):
+            seen = {}
+    except (OSError, ValueError):
+        seen = {}
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    if seen.get(real) == today:
+        return None
+    found = sorted(discover.discover(project))
+    if not found:
+        return None
+    seen = {k: v for k, v in seen.items() if v == today}
+    seen[real] = today
+    try:
+        os.makedirs(data, exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump(seen, fh)
+        os.replace(tmp, path)
+    except OSError:
+        return None  # Without a record the line would repeat every session; better to say nothing.
+    names = ", ".join(found[:5]) + (", ..." if len(found) > 5 else "")
+    return ("berth: this project has deploy targets (%s) that nothing guards yet. Run /berth:config init to choose "
+            "which." % names)
 
 
 def session_end(payload):

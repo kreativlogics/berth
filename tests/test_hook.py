@@ -14,7 +14,7 @@ class DeployChecks(Case):
         self.guard_staging()
 
     def test_deploy_unclaimed_denied(self):
-        self.assertDecision("deny", self.bash("make deploy-staging"), "nobody holds staging")
+        self.assertDecision("deny", self.bash("make deploy-staging"), "nobody has claimed staging (no lock branch)")
 
     def test_deploy_with_own_claim_allowed(self):
         res = self.cli("claim", "staging", "--hours", "1")
@@ -23,7 +23,7 @@ class DeployChecks(Case):
 
     def test_deploy_claim_by_other_denied_names_holder(self):
         self.put_lock("staging", "bob")
-        self.assertDecision("deny", self.bash("make deploy-staging"), "held by bob")
+        self.assertDecision("deny", self.bash("make deploy-staging"), "held by \"bob\"")
 
     def test_deploy_expired_own_claim_denied(self):
         self.put_lock("staging", "alice", hours=-0.5, created_hours_ago=1)
@@ -72,7 +72,7 @@ class DeployChecks(Case):
         sub = os.path.join(self.project, "app")
         os.makedirs(sub)
         self.assertDecision("deny", self.bash("make deploy-staging", extra_env={"CLAUDE_PROJECT_DIR": sub}),
-                            "nobody holds staging")
+                            "nobody has claimed staging (no lock branch)")
 
     def test_generic_patterns_off_uses_config_patterns_only(self):
         self.guard_staging(generic_patterns=False)
@@ -764,7 +764,7 @@ class OwnTools(Case):
         self.assertEqual(self.cli("status").returncode, 0)
         self.put_lock("staging", "bob")
         self.git("config", "user.name", "bob")
-        self.assertDecision("deny", self.bash("make deploy-staging"), "held by bob")
+        self.assertDecision("deny", self.bash("make deploy-staging"), "held by \"bob\"")
         res = self.cli("release", "staging")
         self.assertNotEqual(res.returncode, 0, res.stdout)
         self.assertIn("refs/heads/staging-branch-deploy-lock", self.remote_refs())

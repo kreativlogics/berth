@@ -67,8 +67,17 @@ def _gitlab(project, found):
 
 
 def _makefile(project, found):
+    seen = set()
     for fname in ("Makefile", "makefile", "GNUmakefile"):
-        text = _read(os.path.join(project, fname))
+        path = os.path.join(project, fname)
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        if (st.st_dev, st.st_ino) in seen:
+            continue  # The same file under another letter case, on a case-insensitive disk.
+        seen.add((st.st_dev, st.st_ino))
+        text = _read(path)
         for env in sorted(set(re.findall(r"^deploy[-_]([A-Za-z0-9][A-Za-z0-9._-]*)\s*:", text, re.M))):
             _add(found, env, r"^make (.* )?deploy[-_]%s(\s|$)" % re.escape(env), fname)
 

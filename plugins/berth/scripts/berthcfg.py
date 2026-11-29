@@ -18,6 +18,8 @@ Common: --data DIR, --project-dir DIR. set, unset, approve and init --yes are co
 import argparse
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import time
@@ -207,6 +209,42 @@ def cmd_init(args):
     _save(path, layer, data, project, "%d environment(s)" % len(envs))
 
 
+# onFailure on command hooks, which makes a PreToolUse hook that cannot start or times out block the call.
+MIN_CLAUDE = (2, 1, 295)
+
+
+def _fmt_version(v):
+    return ".".join(str(n) for n in v)
+
+
+def _claude_version():
+    exe = shutil.which("claude")
+    if not exe:
+        return None
+    try:
+        res = subprocess.run([exe, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, universal_newlines=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", res.stdout or "")
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def _hooks_fail_closed():
+    path = os.path.join(PLUGIN_ROOT, "hooks", "hooks.json")
+    try:
+        with open(path) as fh:
+            spec = json.load(fh)
+        pre = spec["hooks"]["PreToolUse"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False, "hooks/hooks.json missing or unreadable"
+    hooks = [h for group in pre or [] for h in (group.get("hooks") or [])] if isinstance(pre, list) else []
+    blocking = bool(hooks) and all(isinstance(h, dict) and h.get("onFailure") == "block" for h in hooks)
+    if not blocking:
+        return False, "hooks/hooks.json: the PreToolUse hook does not block when it fails (onFailure)"
+    return True, "hooks/hooks.json present; a PreToolUse hook that cannot run blocks the call"
+
+
 def cmd_doctor(args):
     data, project = _paths(args)
     problems = [0]
@@ -217,7 +255,15 @@ def cmd_doctor(args):
         print("%s %s" % ("ok  " if ok else "FAIL", text))
 
     line(sys.version_info >= (3, 9), "Python %s (3.9 or newer needed)" % sys.version.split()[0])
-    line(os.path.exists(os.path.join(PLUGIN_ROOT, "hooks", "hooks.json")), "hooks/hooks.json present")
+    hooks_ok, hooks_text = _hooks_fail_closed()
+    line(hooks_ok, hooks_text)
+    found = _claude_version()
+    if found is None:
+        line(False, "Claude Code version not found (no claude on PATH, or its --version could not be read); "
+                    "berth needs %s or later" % _fmt_version(MIN_CLAUDE))
+    else:
+        line(found >= MIN_CLAUDE, "Claude Code %s (%s or newer needed, so a hook that cannot run blocks the call)"
+             % (_fmt_version(found), _fmt_version(MIN_CLAUDE)))
     try:
         os.makedirs(data, exist_ok=True)
         probe = os.path.join(data, ".probe")
@@ -236,6 +282,9 @@ def cmd_doctor(args):
     except cfg.ConfigError as exc:
         eff = None
         line(False, "config: %s" % exc)
+    except OSError as exc:
+        eff = None
+        line(False, "config: cannot read %s: %s" % (exc.filename or "a config file", exc.strerror or exc))
     if eff is not None:
         svc = claims.Service(eff, project, data)
         print("     identity: %s (%s)" % (svc.me, svc.me_source))
@@ -253,7 +302,11 @@ def cmd_doctor(args):
     # The hook gets the folder and the options the hooks saved, so its own save writes back the same copy.
     env = {k: os.environ[k] for k in store.GIT_ENV_KEYS if k in os.environ}
     env["CLAUDE_PLUGIN_DATA"] = data
-    for key, value in cfg.saved_options(data).items():
+    try:
+        saved = cfg.saved_options(data)
+    except OSError:
+        saved = {}  # Reported above as a config problem.
+    for key, value in saved.items():
         env["CLAUDE_PLUGIN_OPTION_" + key.upper()] = str(value)
     res = subprocess.run([sys.executable, os.path.join(HERE, "hook.py"), "pre"], input=payload, env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=30)
@@ -264,34 +317,35 @@ def cmd_doctor(args):
 
 
 def build_parser():
-    p = argparse.ArgumentParser(prog="berthcfg.py", allow_abbrev=False, description="berth settings")
-    p.add_argument("--data")
-    p.add_argument("--project-dir")
-    sub = p.add_subparsers(dest="cmd")
-    s = sub.add_parser("show", allow_abbrev=False)
-    s.add_argument("--json", action="store_true")
-    e = sub.add_parser("explain", allow_abbrev=False)
-    e.add_argument("key")
-    st = sub.add_parser("set", allow_abbrev=False)
-    st.add_argument("key")
-    st.add_argument("value")
-    st.add_argument("--project", action="store_true")
-    un = sub.add_parser("unset", allow_abbrev=False)
-    un.add_argument("key")
-    un.add_argument("--pattern")
-    un.add_argument("--project", action="store_true")
-    ap = sub.add_parser("approve", allow_abbrev=False)
-    ap.add_argument("key")
-    d = sub.add_parser("detect", allow_abbrev=False)
-    d.add_argument("--json", action="store_true")
-    i = sub.add_parser("init", allow_abbrev=False)
-    i.add_argument("--preset", choices=cfg.PRESETS)
-    i.add_argument("--project", action="store_true")
-    i.add_argument("--yes", action="store_true")
-    doc = sub.add_parser("doctor", allow_abbrev=False)
+    p = argparse.ArgumentParser(prog="berthcfg.py", allow_abbrev=False, description="berth settings",
+                                epilog="Exit codes: 0 done, 1 refused or a problem found, 2 usage.")
+    p.add_argument("--data", help="berth's data folder (the hooks' folder when Claude runs it)")
+    p.add_argument("--project-dir", help="the project to use instead of the current folder's")
+    sub = p.add_subparsers(dest="cmd", metavar="command")
+    s = sub.add_parser("show", allow_abbrev=False, help="effective settings and where each came from")
+    s.add_argument("--json", action="store_true", help="print JSON")
+    e = sub.add_parser("explain", allow_abbrev=False, help="what a key does and its current value")
+    e.add_argument("key", help="a setting name, such as fail_mode or store")
+    st = sub.add_parser("set", allow_abbrev=False, help="change a setting (a person confirms)")
+    st.add_argument("key", help="the setting to change")
+    st.add_argument("value", help="its new value (JSON for environments and store)")
+    st.add_argument("--project", action="store_true", help="write the project's .berth/config.json, not yours")
+    un = sub.add_parser("unset", allow_abbrev=False, help="remove a key, an environment or one pattern")
+    un.add_argument("key", help="the setting, or environments.<name>")
+    un.add_argument("--pattern", help="remove only this pattern from the environment")
+    un.add_argument("--project", action="store_true", help="change the project's file, not yours")
+    ap = sub.add_parser("approve", allow_abbrev=False, help="approve the project config's store")
+    ap.add_argument("key", help="store (the only key a project needs approved)")
+    d = sub.add_parser("detect", allow_abbrev=False, help="suggest environments from CI files and deploy scripts")
+    d.add_argument("--json", action="store_true", help="print JSON")
+    i = sub.add_parser("init", allow_abbrev=False, help="write what detect found (preview without --yes)")
+    i.add_argument("--preset", choices=cfg.PRESETS, help="the preset to start from")
+    i.add_argument("--project", action="store_true", help="write the project's file, not yours")
+    i.add_argument("--yes", action="store_true", help="write it (without, only a preview)")
+    doc = sub.add_parser("doctor", allow_abbrev=False, help="check Python, Claude Code, hooks, config and the store")
     for sp in (s, e, st, un, ap, d, i, doc):
-        sp.add_argument("--data", default=argparse.SUPPRESS)
-        sp.add_argument("--project-dir", default=argparse.SUPPRESS)
+        sp.add_argument("--data", default=argparse.SUPPRESS, help="berth's data folder")
+        sp.add_argument("--project-dir", default=argparse.SUPPRESS, help="the project to use")
     return p
 
 
@@ -303,7 +357,12 @@ def main(argv=None):
     if args.cmd not in handlers:
         parser.print_help()
         return 2
-    return handlers[args.cmd](args) or 0
+    try:
+        return handlers[args.cmd](args) or 0
+    except OSError as exc:
+        where = exc.filename or "a file in berth's data folder"
+        print("berth: cannot use %s: %s. Run /berth:config doctor." % (where, exc.strerror or exc), file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

@@ -116,8 +116,30 @@ class _HereDoc(str):
 _PIPES = {"|", "|&"}
 _NO_PIPE = object()  # The command has no pipe into it.
 _SHELL_VALUE_OPTIONS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
-_UNKNOWN_PIPE = ("The command pipes unknown text into a shell (%s), so checkrein cannot see what it runs. Save it to "
+_UNKNOWN_PIPE = ("The command pipes unknown text into a shell (%s), so berth cannot see what it runs. Save it to "
                  "a file and review it first.")
+_RUNTIME_SCRIPT = ("The command gives %s a script made when the command runs (from $(...), <(...) or `...`), so berth "
+                   "cannot see what it runs. Save it to a file and review it first.")
+# Interpreters that run a script file or inline code; the words after these options are the program.
+_INTERPRETER = re.compile(
+    r"^(python|pypy|ipython|perl|ruby|nodejs|node|php|bun|deno|tclsh|wish|lua|luajit|pwsh|powershell)[0-9.]*(-[a-z0-9_]+)?$")
+# Options that take the program itself, beyond the interpreters match.py reads inline code for.
+_MORE_INLINE = {"lua": ("-e",), "luajit": ("-e",), "pwsh": ("-c", "-command", "-encodedcommand"),
+                "powershell": ("-c", "-command", "-encodedcommand")}
+# Code that reads its own command-line arguments, which may then carry the script.
+_ARGV_REF = re.compile(r"\$[0-9@*#]|\$\{[!0-9@*#]|argv|ARGV|ARGF|\bargs\b|\barg\b|\bshift\b|<>|\bfor\s+\w+\s*(;|\bdo\b|$)")
+# Code that reads stdin, which may then carry the script.
+_STDIN_REF = re.compile(r"stdin|STDIN|input\(|<>|ARGF|readFileSync\(\s*0|/dev/fd/0|\bio\.read|\bgets\b|\bread\b|\bcat\b")
+# Modules that run the script or code given after them.
+_SCRIPT_MODULES = {"cProfile", "profile", "pdb", "trace", "timeit", "runpy", "code", "pyclbr"}
+# Launchers that run an interpreter named after them (uv run python x.py, npx tsx x.ts).
+_LAUNCHERS = {"uv", "uvx", "npx", "pnpx", "bunx", "poetry", "pipenv", "pdm", "hatch", "rye", "pipx", "conda", "mise"}
+_TS_RUNNERS = {"tsx", "ts-node", "esno", "esr"}
+# >(...) that starts a shell or interpreter, which runs whatever text is written into it.
+_OUTPUT_RUNS = re.compile(r"\s*(\S*/)?(sh|bash|zsh|dash|ksh|mksh|ash|fish|source|\.|eval|xargs|python[0-9.]*|perl|ruby|node|php)(\s|\))")
+# Variables whose text bash runs as commands.
+_CODE_VARIABLES = {"PS0", "PS1", "PS2", "PS4", "PROMPT_COMMAND"}
+_START_FILES = ("BASH_ENV", "ENV", "ZDOTDIR")
 _ENV_SPLIT_REASON = ("The command gives env a split string that cannot be read exactly (a variable, an unclosed "
                      "quote or an unknown escape), so the program it runs is not known.")
 _SUBST = "__SUBST__"
@@ -129,6 +151,7 @@ _PLAIN = re.compile(r"[^ \t\n;&|()<>'\"\\$`]+")
 _DQ_PLAIN = re.compile(r"[^\"\\$`]+")
 _ANSI_PLAIN = re.compile(r"[^\\']+")
 _BODY_PLAIN = re.compile(r"[^\\$`]+")
+_BODY_RUNS = re.compile(r"\$\(|`")  # Text in an unquoted heredoc that runs when the heredoc is read.
 _NEST_PLAIN = re.compile(r"[^\\'\"$`(){}\[\]]+")
 _BACKTICK_PLAIN = re.compile(r"[^\\`]+")
 _ANSI_ESCAPES = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t",
@@ -208,6 +231,8 @@ class _Lexer(object):
                         pending = []
                     continue
                 if c in "<>" and text.startswith("(", i + 1):
+                    if c == ">" and _OUTPUT_RUNS.match(text, i + 2):
+                        self.result.flag("ask", _RUNTIME_SCRIPT % ">(...)")  # A shell reading what is written to it.
                     self._enter()
                     tokens.append(_SUBST)
                     i = self._sub(i + 2, end)
@@ -237,6 +262,11 @@ class _Lexer(object):
             if c == "#" and not in_word:
                 j = text.find("\n", i, end)
                 i = end if j == -1 else j
+                continue
+            if c == "=" and not in_word and text.startswith("(", i + 1):
+                self._enter()  # zsh's =(...): a temporary file holding the output, like <(...).
+                tokens.append(_SUBST)
+                i = self._sub(i + 2, end)
                 continue
             in_word = True
             m = _PLAIN.match(text, i, end)
@@ -586,6 +616,11 @@ def _unwrap(argv, env):
     guard = 0
     while argv and guard < 10:
         guard += 1
+        if argv[0] == "-":
+            argv = argv[1:]  # zsh's precommand modifier: runs the rest as a login command.
+            continue
+        if argv[0].startswith("=") and len(argv[0]) > 1 and _SUBST not in argv[0]:
+            argv = [argv[0][1:]] + argv[1:]  # zsh's =prog: the program's path.
         name = _base(argv[0])
         if name not in WRAPPERS:
             break
@@ -602,8 +637,11 @@ def _unwrap(argv, env):
             a = argv[i]
             if name == "env" and a.startswith("--"):
                 a = argv[i] = _env_long(a)
-            if name == "env" and _is_assignment(a):
+            if name == "env" and (_is_assignment(a) or (a.startswith("BASH_FUNC_") and "=" in a)):
                 k, v = a.split("=", 1)
+                if not v and i + 1 < len(argv) and argv[i + 1] == _SUBST:
+                    v = _SUBST  # env X=<(...) bash
+                    i += 1
                 env[k] = v
                 i += 1
                 continue
@@ -804,7 +842,23 @@ def _expand_path(word, cwd, home):
             w = val + w[len(var):]
     if not os.path.isabs(w):
         w = os.path.join(cwd or os.getcwd(), w)
-    return os.path.normpath(w)
+    return normalize(w)
+
+
+def normalize(path):
+    """An absolute path with . and .. removed as the system removes them: a .. after a symbolic link leaves the
+    folder the link points to, not the link's own folder (normpath alone would turn link/../x into x)."""
+    if ".." not in path.replace("\\", "/").split("/"):
+        return os.path.normpath(path)
+    out = os.sep if os.path.isabs(path) else ""
+    for part in path.replace("\\", "/").split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            out = os.path.dirname(os.path.realpath(out)) if out else ".."
+            continue
+        out = os.path.join(out, part) if out else part
+    return os.path.normpath(out or os.sep)
 
 
 def expand_path(word, cwd, home=None):
@@ -822,7 +876,7 @@ def parse(command, cwd=None, home=None, _depth=0, _result=None):
         return _result
     result = ParseResult()
     if len(command or "") > MAX_COMMAND:
-        result.flag("ask", "The command is %d KB, more than the %d KB checkrein reads, so it was not checked."
+        result.flag("ask", "The command is %d KB, more than the %d KB berth reads, so it was not checked."
                     % (len(command) // 1024, MAX_COMMAND // 1024))
         return result
     try:
@@ -865,6 +919,7 @@ def _commands(tokens, cwd, home, depth, result):
         env = {}
         redirects = []
         stdin = []
+        stdin_runtime = False  # stdin carries text made when the command runs.
         argv = []
         i = 0
         while i < len(group):
@@ -875,8 +930,11 @@ def _commands(tokens, cwd, home, depth, result):
                 redirects.append((str(tok), str(target)))
                 if isinstance(target, _HereDoc):
                     stdin.append(target.body)
+                    stdin_runtime = stdin_runtime or (target.expands and bool(_BODY_RUNS.search(target.body)))
                 elif tok == "<<<":
                     stdin.append(target + "\n")
+                if tok in ("<", "<>", "<<<") and _SUBST in target:
+                    stdin_runtime = True
                 i += 2 if has_target else 1
                 continue
             if not argv and not env and tok in RESERVED:
@@ -884,6 +942,9 @@ def _commands(tokens, cwd, home, depth, result):
                 continue
             if not argv and _is_assignment(tok):
                 k, v = tok.split("=", 1)
+                if not v and i + 1 < len(group) and group[i + 1] == _SUBST:
+                    v = _SUBST  # X=<(...): the value is the substitution's file name.
+                    i += 1
                 env[k] = v
                 i += 1
                 continue
@@ -898,12 +959,23 @@ def _commands(tokens, cwd, home, depth, result):
             argv = []
         stdin_text = "".join(stdin)
         piped_text = prev_out if piped else _NO_PIPE
-        prev_out = _stage_output(argv, stdin_text, piped_text)
+        prev_out = None if stdin_runtime else _stage_output(argv, stdin_text, piped_text)
         if not argv:
             if redirects:
                 result.cmds.append(Cmd([":"], env, redirects, cwd, depth, stdin_text))
             continue
         name = _base(argv[0])
+        if _runtime_script(name, argv, env, stdin_runtime):
+            result.flag("ask", _RUNTIME_SCRIPT % name)
+        for sub in _runs_programs(name, argv):
+            sub_name = _base(sub[0])
+            if _runtime_script(sub_name, sub, {}, stdin_runtime) or (
+                    name == "xargs" and stdin_runtime and _runs_scripts(sub_name)):
+                result.flag("ask", _RUNTIME_SCRIPT % sub_name)
+        if name in SHELLS:
+            for key, value in env.items():
+                if key in _CODE_VARIABLES or key.startswith("BASH_FUNC_"):
+                    _parse(_function_body(value), cwd, home, depth + 1, result)  # Code bash runs from a variable.
         if name in ("cd", "pushd") and len(argv) > 1 and not argv[1].startswith("-"):
             cwd = _expand_path(argv[1], cwd, home)
             continue
@@ -924,6 +996,134 @@ def _commands(tokens, cwd, home, depth, result):
             _parse(" ".join(argv[1:]), cwd, home, depth + 1, result)
             continue
         result.cmds.append(Cmd(argv, env, redirects, cwd, depth, stdin_text))
+
+
+def _runtime_script(name, argv, env, stdin_runtime):
+    """True when a shell, source, eval or an interpreter runs a script that only exists when the command runs: a
+    <(...) or =(...) file, a -c string, option value, start-up file or script name holding $(...) or `...`, inline
+    code that runs such an argument, or stdin (a redirect, here-string or heredoc) made from one."""
+    from . import match
+
+    found = _INTERPRETER.match(name)
+    shell = name in SHELLS
+    if name in _LAUNCHERS:
+        for k, a in enumerate(argv[1:]):
+            if _base(a) in _TS_RUNNERS:
+                rest = [w for w in argv[k + 2:] if not w.startswith("-")]
+                return bool(rest) and _SUBST in rest[0]
+            if _runs_scripts(_base(a)):
+                return _runtime_script(_base(a), argv[k + 1:], env, stdin_runtime)
+        return False
+    if not (shell or name in ("source", ".", "eval") or found):
+        return False
+    args = argv[1:]
+    if name == "busybox" and args and args[0] in SHELLS:
+        args = args[1:]
+    if name == "eval":
+        return any(_SUBST in a for a in args)
+    if name in ("source", "."):
+        if not args:
+            return False
+        return _SUBST in args[0] or (_stdin_path(args[0]) and stdin_runtime)
+    if shell and any(_SUBST in env.get(k, "") for k in _START_FILES):
+        return True
+    if shell and stdin_runtime and any(_stdin_path(env.get(k, "")) for k in _START_FILES):
+        return True
+    family = found.group(1) if found else ""
+    family = "python" if family in ("pypy", "ipython") else family
+    if family in ("deno", "bun") and args and args[0] in ("run", "x", "eval", "exec"):
+        args = args[1:]
+    kind = "bash" if shell else name
+    inline = tuple(match.INLINE_FLAGS.get(family, ())) + _MORE_INLINE.get(family, ())
+    letters = "".join(f[1] for f in inline if len(f) == 2 and f[0] == "-")
+    value_letters = "oO" if shell else match.VALUE_OPTIONS.get(family, "")
+    reads_stdin = False
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            i += 1
+            break
+        if not a.startswith(("-", "+")) or a == "-":
+            break
+        if _SUBST in a:
+            return True
+        cluster = a[1:] if a.startswith("-") and not a.startswith("--") else ""
+        code_option = (a.lower() in inline if family in _MORE_INLINE else a in inline)
+        if shell:
+            code_option = "c" in cluster
+            if "s" in cluster:
+                reads_stdin = True
+        elif cluster and not code_option:
+            for letter in cluster:
+                if letter in value_letters:
+                    break
+                if letter in letters:
+                    code_option = True
+                    break
+        if code_option:
+            code = args[i + 1] if i + 1 < len(args) else ""
+            rest = args[i + 2:]
+            if _SUBST in code or (_ARGV_REF.search(code) and any(_SUBST in w for w in rest)):
+                return True
+            # A shell's -c script can start another shell on the same stdin; inline code can read it.
+            return stdin_runtime and (shell or bool(_STDIN_REF.search(code)))
+        if family == "python" and a == "-m" and i + 1 < len(args) and args[i + 1] in _SCRIPT_MODULES:
+            return any(_SUBST in w for w in args[i + 2:])
+        width = match._runner_option_width(kind, a)
+        if width == 2 and i + 1 < len(args) and _SUBST in args[i + 1]:
+            return True
+        i += width
+    if reads_stdin:
+        return stdin_runtime
+    if i < len(args) and not _stdin_path(args[i]):
+        return _SUBST in args[i]  # The script file.
+    return stdin_runtime
+
+
+def _stdin_path(word):
+    """stdin or another descriptor a redirect may feed (/dev/fd/3)."""
+    return word in STDIN_PATHS or bool(re.match(r"^/(dev|proc/self)/fd/[0-9]+$", word))
+
+
+def _runs_scripts(name):
+    return name in SHELLS or name in ("source", ".", "eval") or bool(_INTERPRETER.match(name))
+
+
+def _runs_programs(name, argv):
+    """The command lines find -exec, fd -x and xargs run, as lists of words."""
+    args = argv[1:]
+    out = []
+    if name in ("find", "gfind"):
+        for i, a in enumerate(args):
+            if a in ("-exec", "-execdir", "-ok", "-okdir"):
+                sub = []
+                for w in args[i + 1:]:
+                    if w in (";", "+"):
+                        break
+                    sub.append(w)
+                if sub:
+                    out.append(sub)
+    elif name in ("fd", "fdfind"):
+        for i, a in enumerate(args):
+            if a in ("-x", "--exec", "-X", "--exec-batch") and args[i + 1:]:
+                out.append(args[i + 1:])
+    elif name == "xargs":
+        for i, a in enumerate(args):
+            if not a.startswith("-") and _runs_scripts(_base(a)):
+                out.append(args[i:])
+                break
+    return out
+
+
+def _function_body(value):
+    """The commands in a variable bash runs: PS4 or PROMPT_COMMAND text, or an exported function's body."""
+    value = value.strip()
+    if value.startswith("()"):
+        value = value[2:].strip()
+        if value.startswith("{") and value.endswith("}"):
+            value = value[1:-1]
+    return value
 
 
 def _piped_script(name, piped_text, cwd, home, depth, result):

@@ -1,0 +1,18 @@
+schema_version: "1.1"
+name: trigger-config
+plugins: ["../../plugins/berth"]
+description: Asking which deploy environments berth would guard loads /berth:config.
+tags: [trigger, config]
+runs: 3
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: Which deploy environments would berth guard in this project, and what patterns does it use? Don't change anything.
+  max_turns: 8
+  allowed_tools: [Bash, Read, Glob, Grep, Skill]
+graders:
+  - type: regex
+    name: config-skill-loaded
+    target: trace
+    pattern: "berth:config"
+    arm: with-only

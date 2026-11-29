@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.2.0 (unreleased)
+
+- The deploy hook fails closed: if it cannot run (no `python3`, a crash before berth starts, a timeout), Claude Code
+  blocks the call (`onFailure: "block"`). Needs Claude Code 2.1.295 or later. `doctor` checks Python 3.9+, the
+  Claude Code version and the hooks file; the README says how to recover (`/plugin disable berth@berth`).
+- Deny messages: "nobody has claimed staging (no lock branch)" in place of "nobody holds"; a claim held by someone
+  else says to wait or ask them, never to claim it; several environments get a claim step each; an expired claim
+  says to extend it; a match made only by deploy words says so and points to `/berth:config explain
+  generic_patterns`.
+- First-run line at session start, once per project per day, when nothing is guarded and the project's files name
+  deploy environments (file reads only, no git).
+- `berth.py` and `berthcfg.py` `--help` describe each command and list the exit codes. `status` with nothing guarded
+  exits 0 with one line, also outside a git repository.
+- `detect` lists a Makefile once on a case-insensitive disk.
+- README first screen: what berth does, for whom, the install lines and one refusal.
+- `claude plugin eval` suite in `evals/`.
+- Closed in the QA round:
+  - A shell, `source`, `eval` or an interpreter given a script made when the command runs (`bash <(...)`,
+    `bash < <(...)`, `bash -c "$(cat f)"`, `python3 <(...)`, zsh `=(...)`, here-strings and heredocs, option
+    values such as `python3 -W ignore -c`, `BASH_ENV` and `--rcfile`, and `sh -c "$1" _ "$(...)"`) now asks while
+    an environment is guarded. So do `/dev/fd/N` scripts and start-up files fed by a redirect, run-time stdin
+    reaching a `-c` script, inline code that reads stdin, `xargs`, `cat`/`tee` piped into a shell, `>(bash)`,
+    `find -exec`/`fd -x` running such a shell, `python3 -m pdb`/`cProfile`/`timeit`, `deno run`, `bun run`,
+    `uv run python` and `npx tsx`. `tclsh`, `lua`, `pwsh`, `pypy` and `ipython` count as interpreters.
+  - zsh's `=prog` and `- prog` are read as prog. `PS4`, `PROMPT_COMMAND` and exported functions set on a shell's
+    command line are read as commands.
+  - Your identity is kept at the first SessionStart or tool call after install, guarded or not, so a later
+    `git config user.name` (here or in another project) cannot make someone else's lock yours.
+  - The Write and Edit tools cannot write a lock ref or `packed-refs`, as shell writes already could not.
+  - The "Not a deploy?" hint is left out when the command really runs a deploy step (inline code, a name built at
+    run time, another make). `explain generic_patterns` says what turning it off lets through.
+  - A stale or expired lock of someone else offers `takeover`; a broken lock says it must be fixed by hand.
+  - The holder and reason from a lock are shown in quotes.
+  - `status --json` outside a git repository exits 0. An unreadable data-folder file gives one line, not a
+    traceback. `doctor` counts a missing Claude Code and an empty PreToolUse list as problems. Every option has
+    help text.
+  - A path through a symbolic link and then `..` (`link/../config`) is read where the system goes, so it cannot
+    reach berth's config, the project's `.git/config` or a lock ref under another name.
+  - Messages no longer name the tool berth's parser came from.
+
 ## 0.1.0 (unreleased)
 
 First release.
