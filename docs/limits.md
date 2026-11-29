@@ -116,5 +116,14 @@ so a future fix shows up.
 - **A hook that cannot run.** With `onFailure: "block"`, a missing or broken `python3` blocks Bash and file edits
   until you fix it or disable the plugin (`/plugin disable berth@berth`). Before Claude Code 2.1.295 such a hook
   does not decide, and the call goes ahead; `/berth:config doctor` warns about an older version.
+- **Run-time scripts, known gaps (BR-QA-027 to BR-QA-032).** The checks for text that is made and then run are
+  best-effort. These spellings are not seen and are allowed:
+  - a `/dev/fd` path written with extra slashes or `.` parts, or a descriptor opened by an earlier `exec`;
+  - text piped into an interpreter (`cat <<< "$(cat f)" | python3`), or sent through `>(sudo bash)`;
+  - `find -exec` or `fd -x` through `env`, `sudo` or `nice` running `-c "$(...)"`;
+  - a command substitution in `PROMPT_COMMAND` that runs as a command;
+  - free-threaded interpreter names such as `python3.13t`;
+  - `python3 -m code` and `pnpm dlx` (`pnpx` is read).
+  Deploy patterns still see through the wrappers; only the check for scripts made at run time misses these.
 - **Not supported in 0.2:** the GitHub deployments API as a store, a server store, claims for other people, queues,
   calendar holds, Windows.

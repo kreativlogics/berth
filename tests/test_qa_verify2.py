@@ -1,4 +1,4 @@
-"""Regression tests for the defects the 0.2.0 QA verify round 2 found (BR-QA-018 to BR-QA-025)."""
+"""Regression tests for the defects the 0.2.0 QA verify round 2 found (BR-QA-018 to BR-QA-026); Verify4 holds the known gaps of round 4."""
 import unittest
 
 from helpers import Case  # noqa
@@ -94,7 +94,7 @@ class FindExecRuntimeScript(_Asks):
 
     def test_find_and_fd_exec(self):
         self.guard_staging()
-        self.assertStops(['find . -exec sh -c "$(cat f)" \;', 'find . -execdir bash -c "$(cat f)" {} +',
+        self.assertStops([r'find . -exec sh -c "$(cat f)" \;', 'find . -execdir bash -c "$(cat f)" {} +',
                           'fd -x sh -c "$(cat f)"'])
 
 
@@ -136,3 +136,17 @@ class OrdinaryCommandsStillAllowed(Case):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Verify4KnownGaps(_Asks):
+    """BR-QA-027 to BR-QA-032: bypasses found by the last QA round, documented in docs/limits.md. Expected to fail
+    until fixed; when one starts passing, drop the entry from the limits."""
+
+    @unittest.expectedFailure
+    def test_round4(self):
+        self.guard_staging()
+        self.assertStops(["bash /dev/fd//3 3< <(cat f)", "bash /dev/./fd/3 3< <(cat f)",
+                          'cat <<< "$(cat f)" | python3', "cat f > >(sudo bash)",
+                          r'find . -exec env sh -c "$(cat f)" \;', 'fd -x sudo sh -c "$(cat f)"',
+                          "PROMPT_COMMAND='$(cat f)' bash -i </dev/null", 'python3.13t -c "$(cat f)"',
+                          "python3 -m code < <(cat f)", "pnpm dlx tsx <(cat f)"])
