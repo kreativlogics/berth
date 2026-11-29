@@ -68,8 +68,9 @@ so a future fix shows up.
   or a program berth does not know deleting files there, is not seen. Remotes on a server are not reachable this way.
 
 - **Identity is a name, not proof.** `created_by` is your configured identity, else the git `user.name` (or OS
-  login) berth first saw, kept in `identity.json` so a later `git config user.name` does not change it. Once an
-  environment is guarded, the first SessionStart or tool call keeps it, before any command can rename you. If you
+  login) berth first saw, kept in `identity.json` so a later `git config user.name` does not change it. The first
+  SessionStart or tool call after install keeps it, guarded or not, so a rename in another project cannot carry
+  over. A rename made before berth was installed is kept as your name. If you
   change your name on purpose, set `identity`; SessionStart tells you when the two differ. Anyone with push access
   to the remote can write a lock with any name; berth only prevents the agent from doing it through berth or raw
   git. Use branch protection on `*-branch-deploy-lock` if you need more.
@@ -90,9 +91,12 @@ so a future fix shows up.
   `gh release create v1 --notes "staging fixes"` are treated as staging deploys. Approve them when asked, or turn
   `generic_patterns` off and list your deploy commands as patterns.
 - **Scripts made when the command runs ask.** While an environment is guarded, a shell, `source`, `eval` or an
-  interpreter given a script from `$(...)`, `<(...)` or backticks asks (refused when nobody is there to confirm),
-  because berth cannot see what it will run. That includes everyday ones such as `source <(kubectl completion
-  bash)` or `eval "$(direnv export bash)"`; approve them when asked.
+  interpreter given a script from `$(...)`, `<(...)`, zsh's `=(...)` or backticks asks, whether it comes as the
+  script file, the `-c`/`-e` code (or an argument that code runs), an option value, a start-up file (`BASH_ENV`,
+  `--rcfile`) or stdin (a redirect, here-string or heredoc). It is refused when nobody is there to confirm, because
+  berth cannot see what it will run. That includes everyday ones such as `source <(kubectl completion bash)` or
+  `eval "$(direnv export bash)"`; approve them when asked. Interpreters berth does not know (`awk` programs, `Rscript`,
+  `julia`) are not covered.
 - **Your git hooks run on berth's pushes.** Claims are pushed with plain `git push`, so a `pre-push` hook runs for
   them too. A hook that is slow counts toward the 20-second limit; one that refuses the lock branch makes the claim
   fail with its message.

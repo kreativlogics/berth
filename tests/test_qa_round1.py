@@ -61,9 +61,10 @@ class IdentityPinWindow(Case):
         self.git("config", "user.name", "bob")
         self.assertDecision("deny", self.bash("make deploy-staging"))
 
-    def test_nothing_guarded_pins_nothing(self):
+    def test_nothing_guarded_still_pins(self):
+        """BR-QA-017: a project that guards later reads the pin made here."""
         self.bash("git status")
-        self.assertFalse(os.path.exists(os.path.join(self.data, "identity.json")))
+        self.assertTrue(os.path.exists(os.path.join(self.data, "identity.json")))
 
 
 class FileToolOnLocalRemoteRefs(Case):

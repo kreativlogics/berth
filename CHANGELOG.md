@@ -18,9 +18,11 @@
 - `claude plugin eval` suite in `evals/`.
 - Closed in the QA round:
   - A shell, `source`, `eval` or an interpreter given a script made when the command runs (`bash <(...)`,
-    `bash < <(...)`, `bash -c "$(cat f)"`, `python3 <(...)`) now asks while an environment is guarded.
-  - Your identity is kept at the first SessionStart or tool call once an environment is guarded, so a later
-    `git config user.name` cannot make someone else's lock yours.
+    `bash < <(...)`, `bash -c "$(cat f)"`, `python3 <(...)`, zsh `=(...)`, here-strings and heredocs, option
+    values such as `python3 -W ignore -c`, `BASH_ENV` and `--rcfile`, and `sh -c "$1" _ "$(...)"`) now asks while
+    an environment is guarded. `tclsh`, `lua` and `pwsh` count as interpreters.
+  - Your identity is kept at the first SessionStart or tool call after install, guarded or not, so a later
+    `git config user.name` (here or in another project) cannot make someone else's lock yours.
   - The Write and Edit tools cannot write a lock ref or `packed-refs`, as shell writes already could not.
   - The "Not a deploy?" hint is left out when the command really runs a deploy step (inline code, a name built at
     run time, another make). `explain generic_patterns` says what turning it off lets through.

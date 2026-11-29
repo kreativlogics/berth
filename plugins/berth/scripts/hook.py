@@ -182,11 +182,12 @@ def _holds_any(path, roots):
 
 
 def _pin_identity(eff, project, data):
-    """Keep who you are in lock files before any call can change git user.name: once environments are guarded and
-    no identity is set, the first hook call pins it (a file read when already pinned)."""
+    """Keep who you are in lock files before any call can change git user.name: when no identity is set, the first
+    SessionStart or hook call pins it, guarded or not, since a project that guards later reads the same pin (a file
+    read when already pinned)."""
     from berth import claims
 
-    if not eff.get("environments") or eff.get("identity") or claims.pinned(data):
+    if eff.get("identity") or claims.pinned(data):
         return
     try:
         claims.identity(eff, project, data)
