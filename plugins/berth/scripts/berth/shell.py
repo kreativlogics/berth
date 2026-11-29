@@ -809,7 +809,23 @@ def _expand_path(word, cwd, home):
             w = val + w[len(var):]
     if not os.path.isabs(w):
         w = os.path.join(cwd or os.getcwd(), w)
-    return os.path.normpath(w)
+    return normalize(w)
+
+
+def normalize(path):
+    """An absolute path with . and .. removed as the system removes them: a .. after a symbolic link leaves the
+    folder the link points to, not the link's own folder (normpath alone would turn link/../x into x)."""
+    if ".." not in path.replace("\\", "/").split("/"):
+        return os.path.normpath(path)
+    out = os.sep if os.path.isabs(path) else ""
+    for part in path.replace("\\", "/").split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            out = os.path.dirname(os.path.realpath(out)) if out else ".."
+            continue
+        out = os.path.join(out, part) if out else part
+    return os.path.normpath(out or os.sep)
 
 
 def expand_path(word, cwd, home=None):

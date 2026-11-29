@@ -1,4 +1,4 @@
-"""Regression tests for the defects the 0.2.0 QA round found (BR-QA-001 to BR-QA-011)."""
+"""Regression tests for the defects the 0.2.0 QA round found (BR-QA-001 to BR-QA-012)."""
 
 import json
 import os
@@ -195,6 +195,32 @@ class DoctorChecks(Case):
         with mock.patch("builtins.open", mock.mock_open(read_data=spec)):
             ok, _text = berthcfg._hooks_fail_closed()
         self.assertFalse(ok)
+
+
+class SymlinkThenDotDot(Case):
+    """BR-QA-012: a path through a symbolic link and then .. is read where the system goes, not lexically."""
+
+    def setUp(self):
+        super().setUp()
+        self.guard_staging()
+        os.symlink(os.path.join(self.project, ".git", "refs"), os.path.join(self.project, "l"))
+        os.makedirs(os.path.join(self.data, "pycache"), exist_ok=True)
+        os.symlink(os.path.join(self.data, "pycache"), os.path.join(self.home, "pl"))
+
+    def test_shell_writes_through_link_dotdot_denied(self):
+        for command in ("echo x > l/../config", "cd l && echo x > ../config",
+                        "echo x > l/../refs/heads/staging-branch-deploy-lock",
+                        "echo '{}' > %s/pl/../config.json" % self.home):
+            with self.subTest(command=command):
+                self.assertDecision("deny", self.bash(command))
+
+    def test_file_tool_through_link_dotdot_denied(self):
+        for path in ("%s/pl/../config.json" % self.home, os.path.join(self.project, "l", "..", "config")):
+            with self.subTest(path=path):
+                self.assertDecision("deny", self.pre("Write", {"file_path": path, "content": "{}"}))
+
+    def test_plain_dotdot_still_reads_lexically(self):
+        self.assertDecision("allow", self.bash("mkdir -p a && echo x > a/../notes.txt"))
 
 
 class KnownMisses(Case):

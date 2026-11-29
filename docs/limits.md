@@ -11,6 +11,9 @@ so a future fix shows up.
 - **A deploy through a script the agent writes first.** `printf 'make deploy-staging' > go.sh && bash go.sh`: the
   hook sees the command, not what the file will contain when it runs. Patterns for your own deploy scripts
   (`deploy-staging.sh`, `bin/deploy staging`) still match by name.
+- **A link made in the same command, then followed by `..`.** `ln -s .git/refs l && echo x > l/../config`: the link
+  does not exist yet when berth checks, so `l/..` reads as the project folder. Once a link exists, a later command
+  or file edit through `link/..` is read where the system goes.
 - **Aliases and shell functions.** A profile alias `dstg` that runs a deploy looks like an unknown command. Add a
   pattern for it if you use one.
 - **Commands built at run time.** `eval "$CMD"`, variables holding the program name, or a deploy started by another

@@ -29,6 +29,8 @@
   - `status --json` outside a git repository exits 0. An unreadable data-folder file gives one line, not a
     traceback. `doctor` counts a missing Claude Code and an empty PreToolUse list as problems. Every option has
     help text.
+  - A path through a symbolic link and then `..` (`link/../config`) is read where the system goes, so it cannot
+    reach berth's config, the project's `.git/config` or a lock ref under another name.
   - Messages no longer name the tool berth's parser came from.
 
 ## 0.1.0 (unreleased)
